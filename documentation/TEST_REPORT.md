@@ -6,7 +6,7 @@ Ejecutado el 24 de diciembre de 2026 en Windows 11 con Python 3.14.3 y Node.js 2
 |---|---|
 | Backend con SQLite (Pytest) | 115 de 115 |
 | Visa Sandbox real, 2026-12-24: consulta, generación, inscripción y baja con datos de prueba y MLE | HTTP 200 y código `00` en las cuatro |
-| Backend con PostgreSQL 17 en Docker (Pytest, antes de añadir MLE) | 105 de 105 |
+| Backend con PostgreSQL 17 en Docker (Pytest) | 115 de 115 |
 | Aplicación completa en Docker: registro, tarjeta, código, validación y reutilización | Correcto |
 | Componentes (Vitest) | 22 de 22 |
 | Extremo a extremo (Playwright, Edge, compilación de producción) | 9 de 9 |
