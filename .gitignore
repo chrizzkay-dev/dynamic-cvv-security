@@ -1,0 +1,28 @@
+# Secretos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+certs/
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+*.db-*
+# Node
+node_modules/
+.next/
+.next-e2e/
+next-env.d.ts
+*.tsbuildinfo
+test-results/
+playwright-report/
+# Otros
+*.log
+.DS_Store

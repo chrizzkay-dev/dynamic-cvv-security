@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Archivo Variable", "Segoe UI", sans-serif;
+  --color-navy: #0b2545;
+  --color-navy-deep: #071a33;
+  --color-navy-soft: #1d3f6b;
+  --color-mist: #eef3f8;
+  --color-line: #cfdae6;
+  --color-slate: #4a5f78;
+  --color-green: #1b7a59;
+  --color-green-bright: #5fd3a9;
+  --color-green-pale: #e2f3ec;
+  --color-red: #a92a22;
+  --color-red-pale: #fbe9e7;
+  --color-amber: #8a5200;
+  --color-amber-pale: #fdf0d9;
+}
+
+@layer base {
+  body {
+    @apply bg-mist font-sans text-navy antialiased;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-green);
+    outline-offset: 2px;
+  }
+  h1 {
+    @apply text-3xl font-semibold tracking-tight;
+    font-stretch: 112%;
+  }
+  h2 {
+    @apply text-lg font-semibold;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  .control {
+    @apply min-h-11 w-full rounded-md border border-slate/60 bg-white px-3 py-2 text-base;
+  }
+  .panel {
+    @apply rounded-lg border border-line bg-white p-5 sm:p-6;
+  }
+  /* Trama de "muestra sin valor", como en los billetes de prueba. */
+  .specimen {
+    background-color: var(--color-amber-pale);
+    background-image: repeating-linear-gradient(
+      -45deg,
+      transparent 0 10px,
+      rgb(138 82 0 / 9%) 10px 20px
+    );
+  }
+  .signature {
+    background-color: #fff;
+    background-image: repeating-linear-gradient(
+      -12deg,
+      transparent 0 5px,
+      rgb(29 63 107 / 13%) 5px 6px
+    );
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

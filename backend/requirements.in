@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+pydantic
+pydantic-settings
+email-validator
+SQLAlchemy
+alembic
+psycopg[binary]
+argon2-cffi
+PyJWT
+pyotp
+cryptography
+httpx

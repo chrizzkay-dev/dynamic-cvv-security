@@ -1,0 +1,13 @@
+.git
+**/.env
+**/.env.*
+**/.venv
+**/node_modules
+**/.next
+**/.next-e2e
+**/__pycache__
+**/*.db
+**/*.pem
+**/*.key
+**/certs
+**/test-results
