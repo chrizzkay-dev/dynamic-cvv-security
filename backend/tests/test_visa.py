@@ -2,13 +2,19 @@
 
 import base64
 import json
+from datetime import timedelta
 
 import httpx
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from pydantic import SecretStr, ValidationError
 
+from app.cli import check_visa
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
+from app.database.base import utcnow
 from app.integrations import registry
 from app.integrations.visa_adapter import SandboxVisaProvider
 
@@ -191,3 +197,42 @@ def test_only_official_sandbox_host_and_mastercard_reserved():
     with pytest.raises(ValidationError):
         Settings(**values | {"visa_environment": "production"})
     assert {p.name: p.status for p in registry.describe_providers()}["mastercard"] == "reserved"
+
+
+def _write_pair(folder, password=None):
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "prueba")])
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name)
+        .public_key(key.public_key()).serial_number(1)
+        .not_valid_before(utcnow() - timedelta(days=1))
+        .not_valid_after(utcnow() + timedelta(days=9))
+        .sign(key, hashes.SHA256())
+    )
+    encryption = (
+        serialization.BestAvailableEncryption(password)
+        if password else serialization.NoEncryption()
+    )
+    (folder / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (folder / "key.pem").write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
+    ))
+
+
+def test_check_visa_command(sandbox, tmp_path, capsys, settings):
+    _write_pair(tmp_path)
+    check_visa()
+    output = capsys.readouterr().out
+    assert "correctos" in output and FAKE_PAN not in output and "clave\n" not in output
+
+    own_key = (tmp_path / "key.pem").read_bytes()
+    _write_pair(tmp_path)
+    (tmp_path / "key.pem").write_bytes(own_key)  # clave de otro certificado
+    with pytest.raises(SystemExit, match="no se corresponden"):
+        check_visa()
+    _write_pair(tmp_path, password=b"secreta")
+    with pytest.raises(SystemExit, match="cifrada"):
+        check_visa()
+    settings(visa_client_id=None)
+    with pytest.raises(SystemExit, match="VISA_CLIENT_ID"):
+        check_visa()

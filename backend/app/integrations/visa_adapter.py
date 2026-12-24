@@ -126,6 +126,19 @@ def missing_configuration(settings: Settings) -> list[str]:
     return missing
 
 
+def build_ssl_context(settings: Settings) -> ssl.SSLContext:
+    """Contexto mTLS. Falla si el certificado y la clave no se corresponden."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    if settings.visa_ca_path:
+        context.load_verify_locations(settings.visa_ca_path)
+    # Con contraseña vacía, una clave cifrada da error en vez de esperar en la consola.
+    context.load_cert_chain(
+        settings.visa_certificate_path, settings.visa_private_key_path, password=""
+    )
+    return context
+
+
 class SandboxVisaProvider(VisaDcvv2Provider):
     """Cliente real del Sandbox: Two-Way SSL más HTTP Basic."""
 
@@ -189,12 +202,7 @@ class SandboxVisaProvider(VisaDcvv2Provider):
         if self._transport:
             options["transport"] = self._transport
         else:
-            context = ssl.create_default_context()
-            context.minimum_version = ssl.TLSVersion.TLSv1_2
-            if s.visa_ca_path:
-                context.load_verify_locations(s.visa_ca_path)
-            context.load_cert_chain(s.visa_certificate_path, s.visa_private_key_path)
-            options["verify"] = context
+            options["verify"] = build_ssl_context(s)
         return httpx.Client(
             base_url=s.visa_base_url,
             auth=(s.visa_user_id, s.visa_password.get_secret_value()),

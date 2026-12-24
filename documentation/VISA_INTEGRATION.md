@@ -39,9 +39,13 @@ No se usa `VISA_API_KEY`: pertenece al método X-Pay-Token, que la documentació
 
 ## Activar el Sandbox
 
-1. Cree una cuenta y un proyecto en https://developer.visa.com/ y añada *Visa dCVV2 Generate*, si está disponible para usted.
-2. Genere el certificado del proyecto siguiendo la guía de Two-Way SSL y descargue también las CA de Sandbox.
-3. Guarde los archivos fuera del repositorio, por ejemplo en `C:\Users\USUARIO\visa-certs`, con acceso solo para su usuario.
+1. Cree una cuenta en https://developer.visa.com/ y verifique el correo.
+2. **Add new project**: ponga nombre y descripción y elija *Visa dCVV2 Generate*. Si aparece un candado, use **Request access**; Visa decide si lo concede.
+3. En el proyecto, entorno Sandbox, abra **Credentials > Two-Way SSL > Add Credential for Inbound** y luego **Add CSR**. La opción más sencilla es **Generate a CSR for me**. Guarde la clave privada en cuanto el portal la ofrezca.
+   - Cuando el certificado esté emitido, descárguelo junto con las CA de Sandbox (**Common Certificates**).
+   - En la misma sección, despliegue la fila del usuario *HTTP Basic Authentication* para ver usuario y contraseña.
+   - Guarde los archivos fuera del repositorio, por ejemplo en `C:\Users\USUARIO\visa-certs`. Si descarga varias CA, únalas en un solo `ca.pem`.
+   - Busque el PAN de prueba, `clientId` y `agentId` en los datos de prueba del proyecto. La guía pública no indica dónde aparecen; si no están, pídalos al soporte de Visa.
 4. Complete `.env` usted mismo. No comparta estos valores por chat ni correo:
 
 ```dotenv
@@ -59,8 +63,14 @@ VISA_SANDBOX_TEST_PAN=
 VISA_SANDBOX_TEST_PAN_EXPIRY=
 ```
 
-5. Reinicie el backend, entre como administrador y abra **Administración, Integración con Visa**. Si falta algo, se indica qué variable.
-6. Empiece por **Consultar inscripción**, que no modifica nada.
+5. Compruebe la configuración desde `backend`. No envía nada a Visa ni muestra secretos:
+
+```powershell
+.\.venv\Scripts\python -m app.cli check-visa
+```
+
+6. Reinicie el backend, entre como administrador y abra **Administración, Integración con Visa**. Si falta algo, se indica qué variable.
+7. Empiece por **Consultar inscripción**, que no modifica nada.
 
 `VISA_SANDBOX_TEST_PAN` debe ser **solo** el número de prueba que entrega el portal. El código no puede distinguirlo de uno real: es responsabilidad de quien configura. Ninguna ruta acepta un PAN.
 
