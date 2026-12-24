@@ -8,7 +8,7 @@ import httpx
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from pydantic import SecretStr, ValidationError
 
 from app.cli import check_visa
@@ -17,17 +17,47 @@ from app.core.errors import AppError
 from app.database.base import utcnow
 from app.integrations import registry
 from app.integrations.visa_adapter import SandboxVisaProvider
+from app.integrations.visa_mle import MleError, MleKeys
 
 FAKE_PAN = "9" * 16  # No es un número de tarjeta válido.
 
 
+def _write_pair(folder, password=None, stem="", key=None):
+    key = key or ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "prueba")])
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name)
+        .public_key(key.public_key()).serial_number(1)
+        .not_valid_before(utcnow() - timedelta(days=1))
+        .not_valid_after(utcnow() + timedelta(days=9))
+        .sign(key, hashes.SHA256())
+    )
+    encryption = (
+        serialization.BestAvailableEncryption(password)
+        if password else serialization.NoEncryption()
+    )
+    (folder / f"{stem}cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (folder / f"{stem}key.pem").write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
+    ))
+
+
+@pytest.fixture(scope="module")
+def rsa_key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
 @pytest.fixture
-def sandbox(settings, tmp_path):
+def sandbox(settings, tmp_path, rsa_key):
     cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
     cert.touch(), key.touch()
+    _write_pair(tmp_path, stem="mle-", key=rsa_key)  # El mismo par hace de Visa y de cliente.
     current = settings(
         visa_provider="sandbox", visa_user_id="usuario", visa_password=SecretStr("clave"),
         visa_certificate_path=cert, visa_private_key_path=key,
+        visa_mle_key_id="clave-mle",
+        visa_mle_server_certificate_path=tmp_path / "mle-cert.pem",
+        visa_mle_private_key_path=tmp_path / "mle-key.pem",
         visa_client_id="cliente", visa_agent_id="agente",
         visa_sandbox_test_pan=SecretStr(FAKE_PAN),
         visa_sandbox_test_pan_expiry=SecretStr("2030-12"),
@@ -37,6 +67,11 @@ def sandbox(settings, tmp_path):
         return SandboxVisaProvider(current, httpx.MockTransport(handler))
 
     return build
+
+
+def sent_body(request):
+    """Descifra la petición como lo haría Visa."""
+    return MleKeys.load(get_settings()).decrypt(json.loads(request.content)["encData"])
 
 
 def generation_response(request):
@@ -62,7 +97,9 @@ def test_generate_matches_documented_contract(sandbox):
     )
     expected = base64.b64encode(b"usuario:clave").decode()
     assert request.headers["authorization"] == f"Basic {expected}"
-    assert json.loads(request.content) == {
+    assert request.headers["keyid"] == "clave-mle"
+    assert set(json.loads(request.content)) == {"encData"} and FAKE_PAN.encode() not in request.content
+    assert sent_body(request) == {
         "acctInfo": {"primryAcctNum": {"pan": int(FAKE_PAN), "panExpDt": "2030-12"}},
         "itemCount": 2,
         "cardAcceptr": {"clientId": "cliente"},
@@ -80,7 +117,7 @@ def test_generate_matches_documented_contract(sandbox):
 def test_account_operations(sandbox, method, path, key):
     def handler(request):
         assert request.url.path == f"/dCVV2/v1/PanDB/{path}"
-        assert json.loads(request.content)["agentId"] == "agente"
+        assert sent_body(request)["agentId"] == "agente"
         return httpx.Response(201, json={key: {"msgIdentfctn": {"tranId": 1}}})
 
     assert getattr(sandbox(handler), method)().transaction_id == "1"
@@ -199,26 +236,6 @@ def test_only_official_sandbox_host_and_mastercard_reserved():
     assert {p.name: p.status for p in registry.describe_providers()}["mastercard"] == "reserved"
 
 
-def _write_pair(folder, password=None):
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "prueba")])
-    cert = (
-        x509.CertificateBuilder().subject_name(name).issuer_name(name)
-        .public_key(key.public_key()).serial_number(1)
-        .not_valid_before(utcnow() - timedelta(days=1))
-        .not_valid_after(utcnow() + timedelta(days=9))
-        .sign(key, hashes.SHA256())
-    )
-    encryption = (
-        serialization.BestAvailableEncryption(password)
-        if password else serialization.NoEncryption()
-    )
-    (folder / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    (folder / "key.pem").write_bytes(key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
-    ))
-
-
 def test_check_visa_command(sandbox, tmp_path, capsys, settings):
     _write_pair(tmp_path)
     check_visa()
@@ -236,3 +253,64 @@ def test_check_visa_command(sandbox, tmp_path, capsys, settings):
     settings(visa_client_id=None)
     with pytest.raises(SystemExit, match="VISA_CLIENT_ID"):
         check_visa()
+    settings(visa_client_id="cliente")
+    _write_pair(tmp_path)
+    (tmp_path / "mle-cert.pem").write_text("no es un certificado")
+    with pytest.raises(SystemExit, match="VISA_MLE"):
+        check_visa()
+
+
+def test_encrypted_response_is_read(sandbox):
+    def handler(request):
+        keys = MleKeys.load(get_settings())
+        return httpx.Response(200, json=keys.encrypt(generation_response(request).json()))
+
+    assert sandbox(handler).generate(2).items_returned == 2
+
+
+def test_real_sandbox_shape_without_envelope(sandbox):
+    """Estructura observada en el Sandbox el 2026-12-24, con valores ficticios."""
+    body = {
+        "acctInfo": {"primryAcctNum": {"pan": FAKE_PAN, "panExpDt": "2030-12"}},
+        "transctnReslts": {"actionCd": "00"}, "msgIdentfctn": {"tranId": "abc"},
+        "dCVV2ItemList": [{"dCVV2Value": "123", "dCVV2Expiry": "x"}],
+    }
+
+    def handler(request):
+        return httpx.Response(200, json=MleKeys.load(get_settings()).encrypt(body))
+
+    result = sandbox(handler).generate(1)
+    assert (result.transaction_id, result.action_code, result.items_returned) == ("abc", "00", 1)
+    assert FAKE_PAN not in repr(result) and "123" not in repr(result)
+
+
+def test_mle_header_and_tampering(sandbox):
+    keys = MleKeys.load(get_settings())
+    token = keys.encrypt({"dato": 1})["encData"]
+    head, *rest = token.split(".")
+    header = json.loads(base64.urlsafe_b64decode(head + "=="))
+    assert (header["alg"], header["enc"], header["kid"]) == ("RSA-OAEP-256", "A128GCM", "clave-mle")
+    assert abs(header["iat"] / 1000 - utcnow().timestamp()) < 5
+    assert len(rest) == 4 and keys.decrypt(token) == {"dato": 1}
+
+    flipped = ("A" if rest[2][0] != "A" else "B") + rest[2][1:]
+    for bad in ("", "a.b", token + ".x", ".".join([head, *rest[:2], flipped, rest[3]]), None):
+        with pytest.raises(MleError):
+            keys.decrypt(bad)
+        with pytest.raises(AppError) as error:
+            sandbox(lambda r, bad=bad: httpx.Response(200, json={"encData": bad})).generate(1)
+        assert error.value.code == "visa_invalid_response"
+
+
+def test_management_uses_its_own_test_data(sandbox, settings):
+    settings(visa_management_client_id="gestion", visa_management_test_pan=SecretStr("8" * 16))
+    provider = SandboxVisaProvider(get_settings())
+    body = provider._account_body()
+    assert body["cardAcceptr"]["clientId"] == "gestion"
+    assert body["acctInfo"]["primryAcctNum"]["pan"] == int("8" * 16)
+
+
+def test_tests_never_load_real_credentials():
+    current = get_settings()
+    assert Settings.model_config["env_file"] is None
+    assert current.visa_user_id is None and current.visa_password is None

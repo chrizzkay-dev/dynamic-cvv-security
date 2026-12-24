@@ -11,6 +11,7 @@ from app.core.config import get_settings
 from app.database.base import utcnow
 from app.database.session import get_session_factory
 from app.integrations.visa_adapter import build_ssl_context, missing_configuration
+from app.integrations.visa_mle import MleError, MleKeys
 from app.models import User
 from app.services.events import record_event
 
@@ -38,8 +39,12 @@ def check_visa() -> None:
         raise SystemExit(
             "El certificado y la clave no son PEM válidos, no se corresponden o la clave está cifrada."
         ) from None
-    if certificate.not_valid_after_utc <= utcnow():
-        raise SystemExit("El certificado está vencido.")
+    try:
+        mle_expires = MleKeys.load(settings).server_expires
+    except MleError as exc:
+        raise SystemExit(f"{exc}. Revise las variables VISA_MLE_*.") from None
+    if min(certificate.not_valid_after_utc, mle_expires) <= utcnow():
+        raise SystemExit("Algún certificado está vencido.")
     print(f"Certificado y clave correctos. Vence el {certificate.not_valid_after_utc:%Y-%m-%d}.")
     if settings.visa_provider != "sandbox":
         print("Para usar el Sandbox, ponga VISA_PROVIDER=sandbox y reinicie el backend.")

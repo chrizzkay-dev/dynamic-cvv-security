@@ -1,5 +1,6 @@
 """Configuración central. Todo secreto llega por variables de entorno."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -9,11 +10,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 VISA_SANDBOX_URL = "https://sandbox.api.visa.com"
+# Las pruebas no leen .env: así nunca usan credenciales reales ni llaman a Visa.
+ENV_FILE = None if os.environ.get("APP_ENV") == "test" else ROOT_DIR / ".env"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=ROOT_DIR / ".env", extra="ignore", env_ignore_empty=True, hide_input_in_errors=True
+        env_file=ENV_FILE, extra="ignore", env_ignore_empty=True, hide_input_in_errors=True
     )
 
     app_env: Literal["development", "test", "production"] = "development"
@@ -44,10 +47,17 @@ class Settings(BaseSettings):
     visa_certificate_path: Path | None = None
     visa_private_key_path: Path | None = None
     visa_ca_path: Path | None = None
+    # Message Level Encryption: el portal la marca como obligatoria para dCVV2.
+    visa_mle_key_id: str | None = None
+    visa_mle_server_certificate_path: Path | None = None
+    visa_mle_private_key_path: Path | None = None
     visa_client_id: str | None = None
     visa_agent_id: str | None = None
     visa_sandbox_test_pan: SecretStr | None = None
     visa_sandbox_test_pan_expiry: SecretStr | None = None
+    # Visa publica otros datos de prueba para inscribir y consultar. Si faltan, se usan los de arriba.
+    visa_management_client_id: str | None = None
+    visa_management_test_pan: SecretStr | None = None
     visa_timeout_seconds: float = Field(default=10, gt=0, le=60)
 
     @field_validator("visa_base_url")

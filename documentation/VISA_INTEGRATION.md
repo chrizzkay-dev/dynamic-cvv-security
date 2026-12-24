@@ -30,22 +30,28 @@ Fuentes: [descripción](https://developer.visa.com/docs/visa-dcvv2-generate), [r
 ## Qué no se pudo verificar
 
 - **Authenticate:** las direcciones probadas para ese producto devuelven 404 y la referencia no incluye esa operación. No hay ruta `/api/visa/authenticate`; el adaptador responde `visa_capability_unavailable` y el panel la muestra como «No disponible».
-- **Campos de cada código** dentro de `dCVV2ItemList`: la referencia solo indica «object».
-- **Formato de `panExpDt`** y campos obligatorios: no se especifican.
-- **Message Level Encryption:** Visa la exige en algunas API, pero no indica si en esta. No está implementada. Si su proyecto la requiere, habrá que añadir `encData` y la cabecera `keyId`.
+- **Respuestas de error:** la guía de cifrado no dice si van cifradas. El adaptador descarta siempre su contenido.
 - **Disponibilidad por región:** consulte la matriz de disponibilidad del portal.
 
 No se usa `VISA_API_KEY`: pertenece al método X-Pay-Token, que la documentación de dCVV2 no menciona.
+
+## Cifrado de mensajes (MLE)
+
+El portal lo marca como **obligatorio** para dCVV2 Generate y dCVV2 Management (comprobado el 2026-12-24). El adaptador envía `{"encData": "<JWE>"}` y la cabecera `keyId`. Usa RSA-OAEP-256 y A128GCM, con `iat` en milisegundos: Visa acepta el mensaje durante dos minutos, así que el reloj del equipo debe estar en hora. Las respuestas con `encData` se descifran con la clave privada MLE.
+
+## Comprobado contra el Sandbox (2026-12-24)
+
+Consulta y generación responden HTTP 200 con los datos de prueba del portal. Diferencias con la referencia: la respuesta llega **sin envoltura** (`dCVV2GenerationResponse`, etc.), `pan` se devuelve como texto y cada código trae `dCVV2Value` y `dCVV2Expiry`, que el adaptador descarta. `panExpDt` usa el formato `AAAA-MM`. Inscribir y dar de baja no se han ejecutado.
 
 ## Activar el Sandbox
 
 1. Cree una cuenta en https://developer.visa.com/ y verifique el correo.
 2. **Add new project**: ponga nombre y descripción y elija *Visa dCVV2 Generate*. Si aparece un candado, use **Request access**; Visa decide si lo concede.
-3. En el proyecto, entorno Sandbox, abra **Credentials > Two-Way SSL > Add Credential for Inbound** y luego **Add CSR**. La opción más sencilla es **Generate a CSR for me**. Guarde la clave privada en cuanto el portal la ofrezca.
-   - Cuando el certificado esté emitido, descárguelo junto con las CA de Sandbox (**Common Certificates**).
-   - En la misma sección, despliegue la fila del usuario *HTTP Basic Authentication* para ver usuario y contraseña.
-   - Guarde los archivos fuera del repositorio, por ejemplo en `C:\Users\USUARIO\visa-certs`. Si descarga varias CA, únalas en un solo `ca.pem`.
-   - Busque el PAN de prueba, `clientId` y `agentId` en los datos de prueba del proyecto. La guía pública no indica dónde aparecen; si no están, pídalos al soporte de Visa.
+3. Genere en su equipo dos claves RSA de 2048 bits con sus solicitudes (CSR), una para la conexión y otra para el cifrado. Visa exige CN, OU, O, L, ST y C; la de cifrado lleva además `UID` con el Key ID. Guárdelas fuera del repositorio, por ejemplo en `C:\Users\USUARIO\visa-certs`.
+   - **Credentials > Two-Way SSL > Add credential for inbound > Add CSR > Submit my own CSR.** Descargue el certificado y, en **Common Certificates**, las CA raíz y emisora de Sandbox. Una las dos CA en un solo `ca.pem`.
+   - **Message Level Encryption > Generate key ID > Add CSR.** Despliegue la fila y descargue **Server Certificate**.
+   - El usuario y la contraseña están al desplegar la fila de la credencial Two-Way SSL.
+   - **Test Data** muestra el PAN de prueba, `clientId` y `agentId`. Generate y Management usan datos distintos: los de Management van en `VISA_MANAGEMENT_*`.
 4. Complete `.env` usted mismo. No comparta estos valores por chat ni correo:
 
 ```dotenv
@@ -57,10 +63,15 @@ VISA_PASSWORD=
 VISA_CERTIFICATE_PATH=C:/Users/USUARIO/visa-certs/cert.pem
 VISA_PRIVATE_KEY_PATH=C:/Users/USUARIO/visa-certs/key.pem
 VISA_CA_PATH=C:/Users/USUARIO/visa-certs/ca.pem
+VISA_MLE_KEY_ID=
+VISA_MLE_SERVER_CERTIFICATE_PATH=C:/Users/USUARIO/visa-certs/mle-server.pem
+VISA_MLE_PRIVATE_KEY_PATH=C:/Users/USUARIO/visa-certs/mle-key.pem
 VISA_CLIENT_ID=
 VISA_AGENT_ID=
 VISA_SANDBOX_TEST_PAN=
 VISA_SANDBOX_TEST_PAN_EXPIRY=
+VISA_MANAGEMENT_CLIENT_ID=
+VISA_MANAGEMENT_TEST_PAN=
 ```
 
 5. Compruebe la configuración desde `backend`. No envía nada a Visa ni muestra secretos:

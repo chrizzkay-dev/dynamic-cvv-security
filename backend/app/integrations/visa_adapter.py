@@ -18,6 +18,7 @@ from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.logging import log
 from app.integrations.base import ProviderDescription, ProviderStatus, SecurityCodeProvider
+from app.integrations.visa_mle import MleError, MleKeys
 
 BASE_PATH = "/dCVV2/v1/PanDB"
 
@@ -107,6 +108,9 @@ _REQUIRED = (
     "visa_password",
     "visa_certificate_path",
     "visa_private_key_path",
+    "visa_mle_key_id",
+    "visa_mle_server_certificate_path",
+    "visa_mle_private_key_path",
     "visa_client_id",
     "visa_agent_id",
     "visa_sandbox_test_pan",
@@ -116,13 +120,17 @@ _REQUIRED = (
 
 def missing_configuration(settings: Settings) -> list[str]:
     missing = [name.upper() for name in _REQUIRED if not getattr(settings, name)]
-    for name in ("visa_certificate_path", "visa_private_key_path", "visa_ca_path"):
+    for name in (
+        "visa_certificate_path", "visa_private_key_path", "visa_ca_path",
+        "visa_mle_server_certificate_path", "visa_mle_private_key_path",
+    ):
         path = getattr(settings, name)
         if path and not path.is_file():
             missing.append(f"{name.upper()} (archivo no encontrado)")
-    pan = settings.visa_sandbox_test_pan
-    if pan and not pan.get_secret_value().isdigit():
-        missing.append("VISA_SANDBOX_TEST_PAN (debe contener solo dígitos)")
+    for name in ("visa_sandbox_test_pan", "visa_management_test_pan"):
+        pan = getattr(settings, name)
+        if pan and not pan.get_secret_value().isdigit():
+            missing.append(f"{name.upper()} (debe contener solo dígitos)")
     return missing
 
 
@@ -140,7 +148,7 @@ def build_ssl_context(settings: Settings) -> ssl.SSLContext:
 
 
 class SandboxVisaProvider(VisaDcvv2Provider):
-    """Cliente real del Sandbox: Two-Way SSL más HTTP Basic."""
+    """Cliente real del Sandbox: Two-Way SSL, HTTP Basic y cifrado de mensajes (MLE)."""
 
     name = "visa_sandbox"
     environment = "sandbox"
@@ -166,7 +174,8 @@ class SandboxVisaProvider(VisaDcvv2Provider):
             lambda: {
                 "acctInfo": {
                     "primryAcctNum": {
-                        "pan": self._pan(),
+                        # La especificación OpenAPI de Visa declara "pan" como integer.
+                        "pan": int(s.visa_sandbox_test_pan.get_secret_value()),
                         "panExpDt": s.visa_sandbox_test_pan_expiry.get_secret_value(),
                     }
                 },
@@ -184,16 +193,13 @@ class SandboxVisaProvider(VisaDcvv2Provider):
     def inquire(self) -> VisaResult:
         return self._send("inquiry", self._account_body)
 
-    def _pan(self) -> int:
-        # La especificación OpenAPI de Visa declara "pan" como integer.
-        return int(self._settings.visa_sandbox_test_pan.get_secret_value())
-
     def _account_body(self) -> dict[str, Any]:
         s = self._settings
+        pan = s.visa_management_test_pan or s.visa_sandbox_test_pan
         return {
             "agentId": s.visa_agent_id,
-            "acctInfo": {"primryAcctNum": {"pan": self._pan()}},
-            "cardAcceptr": {"clientId": s.visa_client_id},
+            "acctInfo": {"primryAcctNum": {"pan": int(pan.get_secret_value())}},
+            "cardAcceptr": {"clientId": s.visa_management_client_id or s.visa_client_id},
         }
 
     def _client(self) -> httpx.Client:
@@ -206,6 +212,7 @@ class SandboxVisaProvider(VisaDcvv2Provider):
         return httpx.Client(
             base_url=s.visa_base_url,
             auth=(s.visa_user_id, s.visa_password.get_secret_value()),
+            headers={"keyId": s.visa_mle_key_id},
             timeout=s.visa_timeout_seconds,
             follow_redirects=False,
             trust_env=False,
@@ -221,9 +228,10 @@ class SandboxVisaProvider(VisaDcvv2Provider):
         spec = OPERATIONS[operation]
         started = time.monotonic()
         try:
+            keys = MleKeys.load(self._settings)
             with self._client() as client:
-                response = self._post_with_retry(client, spec, build_body())
-        except (ssl.SSLError, OSError) as exc:
+                response = self._post_with_retry(client, spec, keys.encrypt(build_body()))
+        except (MleError, OSError) as exc:  # ssl.SSLError es un OSError.
             log("visa_tls_error", level=40, operation=operation, error=type(exc).__name__)
             raise AppError(
                 503, "visa_certificate_error", "No se pudo cargar el certificado o la clave de Visa."
@@ -242,7 +250,7 @@ class SandboxVisaProvider(VisaDcvv2Provider):
             "visa_response", operation=operation, http_status=response.status_code,
             elapsed_ms=round((time.monotonic() - started) * 1000),
         )
-        return self._parse(operation, spec, response)
+        return self._parse(operation, spec, response, keys)
 
     @staticmethod
     def _post_with_retry(client: httpx.Client, spec: _Spec, body: dict) -> httpx.Response:
@@ -257,7 +265,9 @@ class SandboxVisaProvider(VisaDcvv2Provider):
         return client.post(spec.path, json=body)
 
     @staticmethod
-    def _parse(operation: Operation, spec: _Spec, response: httpx.Response) -> VisaResult:
+    def _parse(
+        operation: Operation, spec: _Spec, response: httpx.Response, keys: MleKeys
+    ) -> VisaResult:
         # El cuerpo de error no se propaga ni se registra: podría contener datos de cuenta.
         errors = {
             401: ("visa_auth_failed", "Visa rechazó las credenciales."),
@@ -271,11 +281,17 @@ class SandboxVisaProvider(VisaDcvv2Provider):
             )
             raise AppError(502, code, message)
         try:
-            payload = response.json()[spec.response_key]
+            data = response.json()
+            if "encData" in data:
+                data = keys.decrypt(data["encData"])
+            # La referencia muestra una envoltura; el Sandbox real responde sin ella.
+            payload = data.get(spec.response_key, data)
+            if "transctnReslts" not in payload and "msgIdentfctn" not in payload:
+                raise KeyError(spec.response_key)
             items = payload.get("dCVV2ItemList")
             transaction = (payload.get("msgIdentfctn") or {}).get("tranId")
             action = (payload.get("transctnReslts") or {}).get("actionCd")
-        except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+        except (MleError, json.JSONDecodeError, KeyError, TypeError, AttributeError):
             raise AppError(
                 502, "visa_invalid_response", "La respuesta de Visa no tiene el formato documentado."
             ) from None

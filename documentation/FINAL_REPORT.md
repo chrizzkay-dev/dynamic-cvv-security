@@ -34,9 +34,7 @@ Fecha: 24 de diciembre de 2026.
 
 | Elemento | Motivo |
 |---|---|
-| Conexión con Visa Sandbox | Requiere cuenta, certificado y datos de prueba del portal |
 | Visa Authenticate | Visa no publica el endpoint |
-| Message Level Encryption | Visa no indica si esta API la exige |
 | Mastercard | Solo punto de extensión, como se pidió |
 
 ## Diferencias con la propuesta inicial
