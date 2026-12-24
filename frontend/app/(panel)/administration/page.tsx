@@ -122,6 +122,13 @@ function VisaPanel() {
       <ErrorNotice error={action.error} />
       {result && (
         <Notice title={`${OPERATIONS[result.operation]}: ${result.notice}`}>
+          {result.enrolled !== null && (
+            <p className="font-semibold">
+              {result.enrolled
+                ? "La tarjeta de prueba está inscrita."
+                : "La tarjeta de prueba no está inscrita."}
+            </p>
+          )}
           <p className="break-all">
             Transacción {result.transaction_id ?? "sin informar"}, código de acción{" "}
             {result.action_code ?? "sin informar"}

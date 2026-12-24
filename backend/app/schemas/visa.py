@@ -29,6 +29,7 @@ class VisaOperationResponse(Output):
     transaction_id: str | None
     action_code: str | None
     items_returned: int | None
+    enrolled: bool | None
     notice: str
 
 

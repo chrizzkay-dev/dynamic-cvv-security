@@ -58,6 +58,7 @@ def _run(
         transaction_id=result.transaction_id,
         action_code=result.action_code,
         items_returned=result.items_returned,
+        enrolled=result.enrolled,
         notice="RESPUESTA FICTICIA: no hubo comunicación con Visa."
         if is_mock
         else "Respuesta de Visa Developer Sandbox. No es válida para compras reales.",

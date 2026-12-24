@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 
+import AdministrationPage from "@/app/(panel)/administration/page";
 import CardsPage from "@/app/(panel)/cards/page";
 import DashboardPage from "@/app/(panel)/dashboard/page";
 import GeneratorPage from "@/app/(panel)/generator/page";
@@ -78,6 +79,46 @@ test("navegación: sección activa y administración solo para administradores",
     </SessionProvider>,
   );
   expect(await screen.findByText("Administración")).toBeInTheDocument();
+});
+
+test.each([
+  [true, "La tarjeta de prueba está inscrita."],
+  [false, "La tarjeta de prueba no está inscrita."],
+  [null, null],
+])("la consulta a Visa muestra la inscripción: %s", async (enrolled, text) => {
+  const visa = { provider: "visa_sandbox", status: "ready", missing_configuration: [] };
+  mockApi({
+    "GET /auth/me": { ...user, role: "admin" },
+    "GET /admin/overview": {
+      users_total: 1,
+      users_active: 1,
+      users_with_mfa: 0,
+      stats: dashboard.stats,
+    },
+    "GET /admin/users": [],
+    "GET /admin/security-events": { items: [], total: 0 },
+    "GET /visa/status": {
+      ...visa,
+      capabilities: [{ operation: "inquiry", supported: true, detail: "" }],
+    },
+    "POST /visa/inquiry": {
+      operation: "inquiry",
+      transaction_id: "1",
+      action_code: "00",
+      items_returned: null,
+      enrolled,
+      notice: "Aviso",
+    },
+  });
+  render(
+    <SessionProvider>
+      <AdministrationPage />
+    </SessionProvider>,
+  );
+  await userEvent.click(await screen.findByRole("button", { name: /Consultar inscripción/ }));
+  expect(await screen.findByText(/código de acción 00/)).toBeInTheDocument();
+  if (text) expect(screen.getByText(text)).toBeInTheDocument();
+  else expect(screen.queryByText(/La tarjeta de prueba/)).toBeNull();
 });
 
 test("sin sesión redirige al inicio de sesión", async () => {

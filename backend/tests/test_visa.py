@@ -314,3 +314,16 @@ def test_tests_never_load_real_credentials():
     current = get_settings()
     assert Settings.model_config["env_file"] is None
     assert current.visa_user_id is None and current.visa_password is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("true", True), ("false", False), (True, True), ("otro", None), (None, None)],
+)
+def test_inquiry_reports_enrollment(admin, sandbox, monkeypatch, value, expected):
+    provider = sandbox(lambda r: httpx.Response(200, json={
+        "transctnReslts": {"actionCd": "00", "enrolled": value}, "msgIdentfctn": {"tranId": "1"},
+    }))
+    monkeypatch.setattr("app.api.visa.require_visa_provider", lambda requested: provider)
+    r = admin.post("/api/visa/inquiry", json={"provider": "visa_sandbox"})
+    assert r.status_code == 200 and r.json()["enrolled"] is expected

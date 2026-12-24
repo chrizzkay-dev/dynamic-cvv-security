@@ -116,5 +116,6 @@ export interface VisaResult {
   transaction_id: string | null;
   action_code: string | null;
   items_returned: number | null;
+  enrolled: boolean | null;
   notice: string;
 }

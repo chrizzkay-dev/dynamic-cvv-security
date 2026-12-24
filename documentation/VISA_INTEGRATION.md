@@ -41,7 +41,7 @@ El portal lo marca como **obligatorio** para dCVV2 Generate y dCVV2 Management (
 
 ## Comprobado contra el Sandbox (2026-12-24)
 
-Consulta y generación responden HTTP 200 con los datos de prueba del portal. Diferencias con la referencia: la respuesta llega **sin envoltura** (`dCVV2GenerationResponse`, etc.), `pan` se devuelve como texto y cada código trae `dCVV2Value` y `dCVV2Expiry`, que el adaptador descarta. `panExpDt` usa el formato `AAAA-MM`. Inscribir y dar de baja no se han ejecutado.
+Consulta y generación responden HTTP 200 con los datos de prueba del portal. Diferencias con la referencia: la respuesta llega **sin envoltura** (`dCVV2GenerationResponse`, etc.), `pan` se devuelve como texto y cada código trae `dCVV2Value` y `dCVV2Expiry`, que el adaptador descarta. `panExpDt` usa el formato `AAAA-MM`. Inscribir y dar de baja también responden HTTP 200 con código `00`, pero la consulta siguió devolviendo `enrolled: false` justo después de inscribir. Dos consultas separadas devolvieron además el mismo `tranId`, lo que apunta a que el Sandbox da respuestas fijas; Visa no lo confirma en la documentación consultada. El panel muestra el valor de `enrolled` tal como llega.
 
 ## Activar el Sandbox
 

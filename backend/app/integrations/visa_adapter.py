@@ -53,6 +53,7 @@ class VisaResult:
     transaction_id: str | None
     action_code: str | None
     items_returned: int | None = None
+    enrolled: bool | None = None  # Solo lo informa la consulta.
 
 
 class VisaDcvv2Provider(SecurityCodeProvider):
@@ -290,7 +291,10 @@ class SandboxVisaProvider(VisaDcvv2Provider):
                 raise KeyError(spec.response_key)
             items = payload.get("dCVV2ItemList")
             transaction = (payload.get("msgIdentfctn") or {}).get("tranId")
-            action = (payload.get("transctnReslts") or {}).get("actionCd")
+            results = payload.get("transctnReslts") or {}
+            action = results.get("actionCd")
+            # El Sandbox lo envía como texto. Otro valor se trata como no informado.
+            enrolled = {"true": True, "false": False}.get(str(results.get("enrolled")).lower())
         except (MleError, json.JSONDecodeError, KeyError, TypeError, AttributeError):
             raise AppError(
                 502, "visa_invalid_response", "La respuesta de Visa no tiene el formato documentado."
@@ -300,4 +304,5 @@ class SandboxVisaProvider(VisaDcvv2Provider):
             str(transaction) if transaction is not None else None,
             str(action) if action is not None else None,
             len(items) if isinstance(items, list) else None,
+            enrolled,
         )
